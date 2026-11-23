@@ -1,0 +1,45 @@
+# «Будильник»: GitHub сам запускает бота 3 раза в день
+name: Car digest
+
+on:
+  schedule:
+    - cron: "7 3 * * *"      # 09:07 Бишкек
+    - cron: "7 8 * * *"      # 14:07 Бишкек
+    - cron: "7 13 * * *"     # 19:07 Бишкек
+  workflow_dispatch:          # кнопка «Run workflow» для ручного запуска
+
+permissions:
+  contents: write             # чтобы сохранить state.json (что уже отправили)
+
+concurrency:
+  group: car-digest
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install -r requirements.txt
+
+      - name: Find cars and send digest
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+        run: python bot.py
+
+      - name: Save state
+        if: always()
+        run: |
+          git config user.name "car-bot"
+          git config user.email "car-bot@users.noreply.github.com"
+          git add state.json 2>/dev/null || true
+          git diff --cached --quiet || git commit -m "sent $(date -u +%F_%H%M)"
+          git push
