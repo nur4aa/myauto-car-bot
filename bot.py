@@ -132,11 +132,37 @@ def header(picks: list[dict], total: int) -> str:
             f"<i>«Под ключ» = цена + примерная доставка и растаможка из config.py</i>")
 
 
+TG_ATTEMPTS = 3          # сколько раз пробуем отправить одно сообщение
+TG_BACKOFF = (3, 10)     # пауза (сек) перед 2-й и 3-й попыткой
+
+
 def tg(method: str, **payload) -> None:
+    """Отправка в Telegram с повторами: обрыв связи, таймаут, 429 и 5xx — пробуем ещё раз.
+    Ошибки 4xx (кроме 429) — это ошибка в запросе, повтор не поможет: падаем сразу."""
     token, chat = os.environ["BOT_TOKEN"], os.environ["CHAT_ID"]
-    r = requests.post(f"https://api.telegram.org/bot{token}/{method}",
-                      data={"chat_id": chat, "parse_mode": "HTML", **payload}, timeout=30)
-    if not r.ok:
+    for attempt in range(1, TG_ATTEMPTS + 1):
+        last = attempt == TG_ATTEMPTS
+        try:
+            r = requests.post(f"https://api.telegram.org/bot{token}/{method}",
+                              data={"chat_id": chat, "parse_mode": "HTML", **payload}, timeout=30)
+        except (requests.ConnectionError, requests.Timeout) as e:
+            if last:
+                raise
+            print(f"Telegram {method}: {type(e).__name__}, попытка {attempt}/{TG_ATTEMPTS}, повторяю…")
+            time.sleep(TG_BACKOFF[attempt - 1])
+            continue
+        if r.ok:
+            return
+        if (r.status_code == 429 or r.status_code >= 500) and not last:
+            wait = TG_BACKOFF[attempt - 1]
+            if r.status_code == 429:  # Telegram сам говорит, сколько ждать
+                try:
+                    wait = max(wait, int(r.json()["parameters"]["retry_after"]))
+                except (ValueError, KeyError, TypeError):
+                    pass
+            print(f"Telegram {method}: {r.status_code}, попытка {attempt}/{TG_ATTEMPTS}, жду {wait} с…")
+            time.sleep(wait)
+            continue
         raise RuntimeError(f"Telegram {method}: {r.status_code} {r.text[:200]}")
 
 
